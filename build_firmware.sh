@@ -101,11 +101,5 @@ step "3/3 packing the firmware"
 
 echo
 for model in "${MODELS[@]}"; do
-	config="$HERE/output/$model/sonix_player_modules.json"
-	if [ "$RUST_PLAYER" = 1 ] && [ -f "$SONIX_RUST_DIR/dist/sonix_player_modules.json" ]; then
-		cp -f "$SONIX_RUST_DIR/dist/sonix_player_modules.json" "$config"
-	else
-		rm -f "$config"
-	fi
 	echo "done: output/$model/$model.upt"
 done

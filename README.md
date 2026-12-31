@@ -45,11 +45,6 @@ debugging and the translations from `assets/language/`. Keep the C submodule
 for the launcher, logo, web helper and packer. Omit the flag to rebuild with
 the C player. The flag also works with `--skip-kernel` and `build_dev_firmware.sh`.
 
-For optional SD module overrides, the build copies
-`dist/sonix_player_modules.json`, when present, next to each standard image.
-Copy it to the card root only with matching modules for the model and kernel
-in the configured paths. The firmware keeps its own kernel modules.
-
 Or step by step:
 
 ```
