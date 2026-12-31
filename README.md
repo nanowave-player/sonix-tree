@@ -33,17 +33,17 @@ the `.upt` for both players, in one go:
 ./build_firmware.sh                  # output/<model>/<model>.upt
 ```
 
-To use a prebuilt Rust player for both models, build it in the sibling
-`../sonix-player-rust` checkout first, then run:
+To use a prebuilt player for both models, pass its binary directly:
 
 ```
-./build_firmware.sh --rust-player
+./build_firmware.sh --external-player="../sonix-player-rust/dist/sonix_player"
 ```
 
-This installs `dist/sonix_player`, its optional `_debug` companion for host
-debugging and the translations from `assets/language/`. Keep the C submodule
-for the launcher, logo, web helper and packer. Omit the flag to rebuild with
-the C player. The flag also works with `--skip-kernel` and `build_dev_firmware.sh`.
+The host's `readelf` checks the executable format (little-endian MIPS ELF32,
+O32, up to MIPS32r2). Runtime libraries are not checked. Only the binary is
+imported. The firmware keeps its standard translations, launcher, logo and
+web helper. Omit the flag for the C player. The option also works with
+`--skip-kernel` and `build_dev_firmware.sh`.
 
 Or step by step:
 

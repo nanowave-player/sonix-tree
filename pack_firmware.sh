@@ -96,12 +96,6 @@ rsync -a --delete --exclude=temp/ --exclude=squashfs-root/ --exclude='*.upt' \
 mkdir -p "$STAGE/../tools"
 cp "$PACKER_SRC/../tools/check-release-version.py" "$STAGE/../tools/"
 tar -xf "$BASE_ROOTFS" -C "$STAGE" --strip-components=3 "${PLAYER_BINS[@]/#/./usr/bin/}"
-# Rust translations are already in the base rootfs. Keep the packer's
-# common C assets from overwriting them, including on --dev repacks.
-lang=usr/resource/sonix/language
-if tar -tf "$BASE_ROOTFS" "./$lang/English.ini" >/dev/null 2>&1; then
-	rm -rf "$STAGE/assets/common/$lang"
-fi
 echo "player: from $ROOTFS_NAME"
 # Only the models packed here get a stock firmware and a kernel (left from an
 # earlier run, they would make the packer build a model not asked for).

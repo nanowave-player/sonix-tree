@@ -3,7 +3,7 @@
 # scratch, for every player with a stock firmware in original_firmware/:
 #
 #   ./build_firmware.sh                         everything below, in order
-#   ./build_firmware.sh --rust-player          use ../sonix-player-rust/dist/sonix_player
+#   ./build_firmware.sh --external-player="<path-to-binary>"  use a prebuilt MIPS player
 #   ./build_firmware.sh --with-uboot            U-Boot too (step 1)
 #   ./build_firmware.sh --battery-4v2           for a 4.20 V battery
 #                                               (build_kernel.sh's)
@@ -38,11 +38,11 @@ step() { echo; echo "##### $*"; }
 
 JOBS=$(nproc)
 SKIP_KERNEL=0
-RUST_PLAYER=0
+unset external_player SONIX_EXTERNAL_PLAYER
 KERNEL_ARGS=()
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--rust-player) RUST_PLAYER=1 ;;
+	--external-player=*) external_player=${1#*=} ;;
 	--skip-kernel) SKIP_KERNEL=1 ;;
 	--with-uboot|--battery-4v2) KERNEL_ARGS+=("$1") ;;
 	--jobs) [ $# -ge 2 ] || die "--jobs needs a number"; JOBS=$2; shift ;;
@@ -54,12 +54,27 @@ done
 [ "$SKIP_KERNEL" = 0 ] || [ ${#KERNEL_ARGS[@]} -eq 0 ] ||
 	die "--with-uboot and --battery-4v2 build in step 1, which --skip-kernel skips"
 
-# Pass the same player selection to both Buildroot invocations.
-unset SONIX_RUST_DIR
-if [ "$RUST_PLAYER" = 1 ]; then
-	export SONIX_RUST_DIR="$HERE/../sonix-player-rust"
-	[ -s "$SONIX_RUST_DIR/dist/sonix_player" ] ||
-		die "build ../sonix-player-rust/dist/sonix_player first"
+if [[ -v external_player ]]; then
+	[[ -f "$external_player" && -s "$external_player" ]] ||
+		die "build first: missing or empty player binary '$external_player'"
+	command -v readelf >/dev/null || die "readelf is required for --external-player"
+	# Stage once so both Buildroot calls use the checked file, even for
+	# source paths containing spaces or Make metacharacters.
+	mkdir -p "$HERE/build"
+	SONIX_EXTERNAL_PLAYER=$(mktemp "$HERE/build/external-player.XXXXXX")
+	trap 'rm -f -- "$SONIX_EXTERNAL_PLAYER"' EXIT
+	cp -- "$external_player" "$SONIX_EXTERNAL_PLAYER"
+	if ! LC_ALL=C readelf -hW "$SONIX_EXTERNAL_PLAYER" | awk '
+		/Class:/ { elf = ($2 == "ELF32") }
+		/Data:/ { le = /little endian/ }
+		/Machine:/ { mips = ($2 == "MIPS") }
+		/Type:/ { exe = ($2 == "EXEC" || ($2 == "DYN" && /[Ee]xecutable/)) }
+		/Flags:/ { abi = /, o32(,|$)/ && /, mips(1|2|32|32r2)(,|$)/ }
+		END { exit !(elf && le && mips && exe && abi) }
+	'; then
+		die "expected a little-endian MIPS ELF32 executable (O32, up to MIPS32r2)"
+	fi
+	export SONIX_EXTERNAL_PLAYER
 fi
 
 # the players with a stock firmware to start from
