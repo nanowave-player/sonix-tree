@@ -129,5 +129,9 @@ if [ $VARIANT = recovery ]; then
 	exit 0
 fi
 # the unstripped player, for addr2line and gdb (package/sonix-player)
-[ ! -f "$OUT/images/sonix_player_debug" ] || cp -f "$OUT/images/sonix_player_debug" "$RESULT/"
+if [ -f "$OUT/images/sonix_player_debug" ]; then
+	cp -f "$OUT/images/sonix_player_debug" "$RESULT/"
+else
+	rm -f "$RESULT/sonix_player_debug"
+fi
 echo "-> output/rootfs/rootfs.tar ($(stat -c %s "$RESULT/rootfs.tar") bytes)"

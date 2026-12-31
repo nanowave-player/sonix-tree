@@ -3,6 +3,7 @@
 # scratch, for every player with a stock firmware in original_firmware/:
 #
 #   ./build_firmware.sh                         everything below, in order
+#   ./build_firmware.sh --rust-player          use ../sonix-player-rust/dist/sonix_player
 #   ./build_firmware.sh --with-uboot            U-Boot too (step 1)
 #   ./build_firmware.sh --battery-4v2           for a 4.20 V battery
 #                                               (build_kernel.sh's)
@@ -37,9 +38,11 @@ step() { echo; echo "##### $*"; }
 
 JOBS=$(nproc)
 SKIP_KERNEL=0
+RUST_PLAYER=0
 KERNEL_ARGS=()
 while [ $# -gt 0 ]; do
 	case "$1" in
+	--rust-player) RUST_PLAYER=1 ;;
 	--skip-kernel) SKIP_KERNEL=1 ;;
 	--with-uboot|--battery-4v2) KERNEL_ARGS+=("$1") ;;
 	--jobs) [ $# -ge 2 ] || die "--jobs needs a number"; JOBS=$2; shift ;;
@@ -50,6 +53,14 @@ while [ $# -gt 0 ]; do
 done
 [ "$SKIP_KERNEL" = 0 ] || [ ${#KERNEL_ARGS[@]} -eq 0 ] ||
 	die "--with-uboot and --battery-4v2 build in step 1, which --skip-kernel skips"
+
+# Pass the same player selection to both Buildroot invocations.
+unset SONIX_RUST_DIR
+if [ "$RUST_PLAYER" = 1 ]; then
+	export SONIX_RUST_DIR="$HERE/../sonix-player-rust"
+	[ -s "$SONIX_RUST_DIR/dist/sonix_player" ] ||
+		die "build ../sonix-player-rust/dist/sonix_player first"
+fi
 
 # the players with a stock firmware to start from
 MODELS=()
@@ -90,5 +101,11 @@ step "3/3 packing the firmware"
 
 echo
 for model in "${MODELS[@]}"; do
+	config="$HERE/output/$model/sonix_player_modules.json"
+	if [ "$RUST_PLAYER" = 1 ] && [ -f "$SONIX_RUST_DIR/dist/sonix_player_modules.json" ]; then
+		cp -f "$SONIX_RUST_DIR/dist/sonix_player_modules.json" "$config"
+	else
+		rm -f "$config"
+	fi
 	echo "done: output/$model/$model.upt"
 done

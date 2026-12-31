@@ -62,9 +62,16 @@ SONIX_PLAYER_MAKE_OPTS = \
 # target is taken out.
 SONIX_PLAYER_WEB = $(if $(wildcard $(SONIX_PLAYER_SITE)/webcgi),y)
 
+# Keep the launcher, logo and optional web helper in both variants.
+ifneq ($(SONIX_RUST_DIR),)
+SONIX_PLAYER_BIN = $(SONIX_RUST_DIR)/dist/sonix_player
+else
+SONIX_PLAYER_BIN = $(@D)/sonix_player
+endif
+
 define SONIX_PLAYER_BUILD_CMDS
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(SONIX_PLAYER_MAKE_OPTS) \
-		sonix_player sonix_launch sonix_logo $(if $(SONIX_PLAYER_WEB),sonix_webcgi)
+		$(if $(SONIX_RUST_DIR),,sonix_player) sonix_launch sonix_logo $(if $(SONIX_PLAYER_WEB),sonix_webcgi)
 endef
 
 # The Wi-Fi transfer page, served from /usr/share/web as it is (see "the
@@ -87,7 +94,7 @@ define SONIX_PLAYER_INSTALL_WEB
 endef
 
 define SONIX_PLAYER_INSTALL_TARGET_CMDS
-	$(INSTALL) -D -m 0755 $(@D)/sonix_player $(TARGET_DIR)/usr/bin/sonix_player
+	$(INSTALL) -D -m 0755 $(SONIX_PLAYER_BIN) $(TARGET_DIR)/usr/bin/sonix_player
 	$(INSTALL) -D -m 0755 $(@D)/sonix_launch $(TARGET_DIR)/usr/bin/sonix_launch
 	$(INSTALL) -D -m 0755 $(@D)/sonix_logo $(TARGET_DIR)/usr/bin/sonix_logo
 	rm -rf $(TARGET_DIR)/usr/share/web
@@ -95,9 +102,21 @@ define SONIX_PLAYER_INSTALL_TARGET_CMDS
 	$(if $(SONIX_PLAYER_WEB),$(SONIX_PLAYER_INSTALL_WEB))
 endef
 
+# Package the translations with the binary so repacking needs no Rust checkout.
+SONIX_PLAYER_LANG_DIR = $(TARGET_DIR)/usr/resource/sonix/language
+define SONIX_PLAYER_INSTALL_LANG
+	rm -rf $(SONIX_PLAYER_LANG_DIR)
+	$(if $(SONIX_RUST_DIR),mkdir -p $(SONIX_PLAYER_LANG_DIR) && \
+		$(INSTALL) -m 0644 $(SONIX_RUST_DIR)/assets/language/*.ini $(SONIX_PLAYER_LANG_DIR)/)
+endef
+SONIX_PLAYER_POST_INSTALL_TARGET_HOOKS += SONIX_PLAYER_INSTALL_LANG
+
 # The unstripped player, for addr2line and gdb on a crash log.
 define SONIX_PLAYER_INSTALL_IMAGES_CMDS
-	$(INSTALL) -D -m 0644 $(@D)/sonix_player_debug $(BINARIES_DIR)/sonix_player_debug
+	rm -f $(BINARIES_DIR)/sonix_player_debug
+	if test -f $(SONIX_PLAYER_BIN)_debug; then \
+		$(INSTALL) -D -m 0644 $(SONIX_PLAYER_BIN)_debug $(BINARIES_DIR)/sonix_player_debug; \
+	fi
 endef
 
 $(eval $(generic-package))
