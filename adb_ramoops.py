@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize the last R1 suspend cycle via ADB or from a saved console."""
+"""Summarize the last two R1 suspend cycles via ADB or from a saved console."""
 import argparse
 import re
 import subprocess
@@ -52,10 +52,20 @@ def clock_summary(phases):
         cpu, l2 = (reg & 15) + 1, ((reg >> 4) & 15) + 1
         busy = ' BUSY' if int(status, 16) & 1 else ''
         samples.append((stage, source, cpu, l2, busy))
+    pll = re.findall(r'pll (\w+) apll=([0-9a-f]{8}) mpll=([0-9a-f]{8})',
+                     '\n'.join(msg for _, msg in phases))
+    changes = [msg for _, msg in phases if msg.startswith('mux switch ')]
     if not samples:
-        return []
+        return changes
     lines = ['Clock (CPU/L2 div): ' + ' | '.join(
         f'{stage} {src} /{cpu}/{l2}{busy}' for stage, src, cpu, l2, busy in samples)]
+    lines.extend(changes)
+    if pll:
+        lines.append('PLL initial sample: ' + '/'.join(pll[0][1:]))
+        # X1600 PLL_DESC: M/N/OD fields occupy bits 31..8, low bits include status.
+        for prev, cur in zip(pll, pll[1:]):
+            if any(a[:6] != b[:6] for a, b in zip(prev[1:], cur[1:])):
+                lines.append('PLL parameters changed at ' + cur[0] + ': ' + '/'.join(cur[1:]))
     if any(s[1] != 'APLL' for s in samples):
         lines.append('Warning: non-APLL or unknown CPU source')
     before = None
@@ -75,6 +85,33 @@ def clock_summary(phases):
 
 
 def summarize(log, symbols=None):
+    starts = list(re.finditer(r'R1PM \d+ suspend begin', log))
+    if not starts:
+        return cycle_summary(log, symbols)
+    reports = []
+    previous = None
+    for i in range(max(0, len(starts) - 2), len(starts)):
+        end = starts[i + 1].start() if i + 1 < len(starts) else len(log)
+        cycle = log[starts[i].start():end]
+        reports.append(f'Cycle {i + 1}: ' + cycle_summary(cycle, symbols))
+        armed = sorted(re.findall(r'R1PM \d+ armed ([^\r\n]+)', cycle))
+        reached = ' platform enter' in cycle
+        if armed or reached:
+            reports.append('Armed: ' + (' | '.join(armed) or 'none recorded'))
+        if reached and previous is not None and armed != previous:
+            reports.append('Wake IRQ configuration changed')
+        if reached:
+            previous = armed
+        for kind in ('intc mask=', 'wake irq=', 'devices complete irq=', 'cpufreq hold rc=', 'governor pending='):
+            values = re.findall(r'R1PM \d+ ' + kind + r'([^\r\n]+)', cycle)
+            if values:
+                reports.append(kind + ', '.join(values))
+        if ' clock before ' in cycle and ' clock wake ' not in cycle:
+            reports.append('No return from low power recorded')
+    return '\n'.join(reports)
+
+
+def cycle_summary(log, symbols=None):
     rows = []
     for kind, number, msg in re.findall(r'R1(PM|EV) (\d+) ([^\r\n]+)', log):
         if kind == 'PM' and msg.startswith('suspend begin'):
