@@ -153,7 +153,38 @@ def device_summary(hw):
     return report
 
 
+def minimal_events(log):
+    return [(int(ms), msg) for ms, msg in
+            re.findall(r'R1MIN ms=(\d+) ([^\r\n\x00]+)', log)]
+
+
+def minimal_summary(events):
+    states = ("unknown", "charging", "discharging", "not charging", "full")
+    starts = [i for i, (_, msg) in enumerate(events) if msg == "resume"]
+    report = []
+    waiting = {}
+    start = starts[-2] if len(starts) >= 2 else 0
+    before = [event for event in events[:start] if event[1].startswith("charge ")]
+    for ms, msg in before[-6:] + events[start:]:
+        if msg == "resume":
+            waiting.clear()
+        if msg.startswith("charge cw="):
+            msg = re.sub(r'cw=([0-4])\b', lambda m: "cw=" + states[int(m[1])], msg)
+        match = re.fullmatch(r'(touch|sd) (wait=\d+|released|cancelled)', msg)
+        if match:
+            name, phase = match.groups()
+            if phase.startswith("wait="):
+                waiting[name] = ms
+            elif name in waiting:
+                msg += f" after {ms - waiting.pop(name)} ms"
+        report.append(f"{ms} ms {msg}")
+    return report
+
+
 def summarize(log, symbols=None):
+    events = minimal_events(log)
+    if events and "R1PM " not in log:
+        return "\n".join(minimal_summary(events))
     report = [kernel_summary(log, symbols)]
     boot = re.search(r'R1BOOT rsr=(\d+)', log)
     if boot:
@@ -294,5 +325,7 @@ if __name__ == '__main__':
     log = raw.decode(errors='replace')
     print(summarize(log, symbols))
     if args.timeline:
+        for ms, message in minimal_events(log):
+            print(ms, "MIN", message)
         for ms, source, message in timeline(log):
             print(ms, source, message)

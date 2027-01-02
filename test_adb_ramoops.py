@@ -3,6 +3,19 @@ from adb_ramoops import summarize, timeline
 
 
 class ResumeTrace(unittest.TestCase):
+    def test_release_delays_and_charge(self):
+        log = "".join(f"R1MIN ms={ms} {msg}\n" for ms, msg in [
+            (20, "charge cw=1 attached=1"), (40, "charge vbus=0"),
+            (100, "resume"), (110, "touch wait=1990"), (200, "sd wait=1900"),
+            (350, "touch cancelled"), (2120, "sd released"),
+            (4000, "resume"), (4100, "touch wait=1900")])
+        report = summarize(log)
+        self.assertIn("cw=charging", report)
+        self.assertIn("touch cancelled after 240 ms", report)
+        self.assertIn("sd released after 1920 ms", report)
+        self.assertNotIn("touch released", report)
+        self.assertNotIn("No R1PM", report)
+
     def test_device_isolation_evidence(self):
         log = ("R1PM 1 suspend begin state=3\nR1PM 2 + rails suspend dc=0f ldo=04\n"
                "R1HW boot_ms=100 isolation touch=1 sd=1 delay_ms=2000\n"
