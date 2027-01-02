@@ -109,6 +109,13 @@ build_kernel() {
 	mkdir -p "$obj" "$out"
 	: >"$log"
 	logged "$log" "${mk[@]}" "hiby_${model}_defconfig"
+	if [ "$model" = r1 ] && [ "${SONIX_RESUME_DEBUG:-0}" = 1 ]; then
+		logged "$log" "$KSRC/scripts/config" --file "$obj/.config" -e SONIX_RESUME_DEBUG -e KALLSYMS
+		logged "$log" "${mk[@]}" olddefconfig
+		for option in SONIX_RESUME_DEBUG PSTORE_PMSG STACKTRACE KALLSYMS; do
+			grep -qx "CONFIG_$option=y" "$obj/.config" || die "missing CONFIG_$option"
+		done
+	fi
 	if [ "$BATTERY_4V2" = 1 ]; then
 		echo "  for a 4.20 V battery (hiby_${model}-battery-4v2.dts)"
 		logged "$log" "$KSRC/scripts/config" --file "$obj/.config" -e DT_HIBY_BATTERY_4V2

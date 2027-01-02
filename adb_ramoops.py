@@ -18,9 +18,19 @@ if [ ! -r /sys/fs/pstore/console-ramoops-0 ]; then
     exit 1
 fi
 cat /sys/fs/pstore/console-ramoops-0
+for file in /sys/fs/pstore/pmsg-ramoops-*; do
+    if [ -r "$file" ]; then
+        echo
+        cat "$file"
+    fi
+done
 if [ "$mounted_here" = yes ]; then
     umount /sys/fs/pstore
     trap - EXIT
+fi
+if [ -r /sys/module/ramoops/parameters/boot_rsr ]; then
+    echo
+    echo "R1BOOT rsr=$(cat /sys/module/ramoops/parameters/boot_rsr)"
 fi
 echo __READ_OK__
 """
@@ -84,7 +94,106 @@ def clock_summary(phases):
     return lines
 
 
+def timeline(log):
+    # Console and pmsg are separate rings. Use CLOCK_BOOTTIME, not file order.
+    return sorted(((int(ms), source, msg) for source, ms, msg in
+                   re.findall(r'R1(HW|WAKE) boot_ms=(\d+) ([^\r\n\x00]+)', log)),
+                  key=lambda row: row[0])
+
+
+def display_summary(hw):
+    """Show the last panel operation even when unrelated IRQs follow it."""
+    report = []
+    modes = [(i, msg) for i, (_, msg) in enumerate(hw) if msg.startswith("idle-test mode=")]
+    if modes:
+        pos, mode = modes[-1]
+        window = hw[pos:]
+        end = next((i for i, (_, msg) in enumerate(window) if msg.startswith("idle-test end")), None)
+        window = window[:end]
+        polls = sum(msg.startswith("+ poll") for _, msg in window)
+        waits = sum(msg.startswith("+ idle") for _, msg in window)
+        report.append(f"{mode} poll_entries={polls} idle_entries={waits}")
+        for label, prefixes in (("Timer IRQ", ("+ ost ", "- ost ")), ("Display sleep", ("sleep ",))):
+            tail = [f"{ms} {msg}" for ms, msg in window if msg.startswith(prefixes)]
+            if tail:
+                report.append(label + ": " + " | ".join(tail[-2:]))
+    start = next((i for i in reversed(range(len(hw))) if hw[i][1] == "+ display 0"), None)
+    if start is not None:
+        wake = hw[start:]
+        returned = next((ms for ms, msg in wake if msg.startswith("- display 0 ")), None)
+        status = "no return recorded" if returned is None else f"returned after {returned - wake[0][0]} ms"
+        report.append("Unblank: " + status)
+        stages = [(ms, msg) for ms, msg in wake if re.match(
+            r"(?:[+-] )?(?:display|dpu|panel|rail|backlight) ", msg)]
+        report.append("Display: " + " | ".join(f"{ms} {msg}" for ms, msg in stages[-4:]))
+        idle = [(ms, msg) for ms, msg in wake if msg.startswith(("+ idle", "- idle"))]
+        if idle:
+            report.append("Idle: " + " | ".join(f"{ms} {msg}" for ms, msg in idle[-2:]))
+    for label, pattern in (("PWM", r"(?:[+-] )?pwm "), ("LED", r"led ")):
+        values = [f"{ms} {msg}" for ms, msg in hw if re.match(pattern, msg)]
+        if values:
+            report.append(label + ": " + " | ".join(values[-3:]))
+    return report
+
+
+def device_summary(hw):
+    report = []
+    settings = next((msg for _, msg in hw if msg.startswith("isolation ")), "")
+    if settings:
+        report.append(settings)
+    for device in ("touch", "sd"):
+        rows = [(ms, msg) for ms, msg in hw if msg.lstrip("+- ").startswith(device + " ")]
+        held = next((ms for ms, msg in rows if " deferred ms=" in msg), None)
+        if held is None and f"{device}=1" in settings:
+            report.append(f"{device}: no deferral recorded")
+        if rows:
+            tail = " | ".join(f"{ms} {msg}" for ms, msg in rows[-3:])
+            suffix = f" deferred at {held} ms" if held is not None else ""
+            report.append(f"{device}{suffix}: {tail}")
+    return report
+
+
 def summarize(log, symbols=None):
+    report = [kernel_summary(log, symbols)]
+    boot = re.search(r'R1BOOT rsr=(\d+)', log)
+    if boot:
+        report.append(f"Current boot RSR: {int(boot[1]):08x}")
+    cycles = []
+    for line in log.splitlines():
+        if not line.startswith("R1WAKE "):
+            continue
+        marker = line[len("R1WAKE "):]
+        if " enter at unix " in marker or not cycles:
+            cycles.append([])
+        cycles[-1].append(marker)
+    for cycle in cycles[-2:]:
+        completed = next((x for x in cycle if "display sequence finished" in x), None)
+        last = [x for x in cycle if " watchdog " not in x]
+        report.append("Player: " + (completed or " | ".join(last[-3:])))
+        for x in cycle:
+            if " waits " in x or "state=D " in x or "watchdog UI thread" in x:
+                report.append(x)
+        if not completed and any("KEY_POWER" in x for x in cycle):
+            report.append("Power event recorded, no display completion recorded")
+    for section in re.split(r'R1PM \d+ suspend begin', log)[-2:]:
+        for rails in re.findall(r"R1PM \d+ \+ rails ([^\r\n]+)", section):
+            report.append("PMIC: " + rails)
+        hw = [(ms, msg) for ms, src, msg in timeline(section) if src == 'HW']
+        if not hw:
+            continue
+        report.extend(device_summary(hw))
+        report.extend(display_summary(hw))
+        report.append("Kernel: " + " | ".join(f"{ms} {msg}" for ms, msg in hw[-3:]))
+        for ms, msg in hw:
+            if msg.startswith(("blocked tid=", "pmic status", "pmic read failed")) or re.search(r'(rc|data)=-\d+', msg):
+                report.append(f"{ms} {msg}")
+        reset = re.findall(r"R1PM \d+ reset (\w+) rsr=(\w+)", section)
+        if reset:
+            report.append("RSR: " + " ".join(dict.fromkeys(value for _, value in reset)))
+    return '\n'.join(report)
+
+
+def kernel_summary(log, symbols=None):
     starts = list(re.finditer(r'R1PM \d+ suspend begin', log))
     if not starts:
         return cycle_summary(log, symbols)
@@ -124,7 +233,7 @@ def cycle_summary(log, symbols=None):
     phases = [(n, msg) for k, n, msg in rows if k == 'PM']
     if not phases:
         return 'No R1PM markers found'
-    status = 'exit recorded' if phases[-1][1].startswith('suspend exit') else 'no exit recorded'
+    status = 'exit recorded' if any(msg.startswith('suspend exit') for _, msg in phases) else 'no exit recorded'
     result = [status + ': ' + ' | '.join(f'{n} {m}' for n, m in phases[-5:])]
     result.extend(clock_summary(phases))
     events = [(n, m) for k, n, m in rows if k == 'EV']
@@ -165,6 +274,7 @@ def cycle_summary(log, symbols=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('file', nargs='?', type=Path)
+    parser.add_argument('--timeline', action='store_true', help='Show interleaved kernel and player events')
     parser.add_argument('--save', type=Path, help='Save raw log to a new file')
     parser.add_argument('--map', type=Path, help='System.map matching the flashed kernel')
     args = parser.parse_args()
@@ -181,4 +291,8 @@ if __name__ == '__main__':
                 out.write(raw)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f'{error}\n')
-    print(summarize(raw.decode(errors='replace'), symbols))
+    log = raw.decode(errors='replace')
+    print(summarize(log, symbols))
+    if args.timeline:
+        for ms, source, message in timeline(log):
+            print(ms, source, message)
